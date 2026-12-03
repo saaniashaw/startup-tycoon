@@ -2,6 +2,7 @@ import { useState } from 'react'
 import CompanyHeader from './components/CompanyHeader'
 import BalanceDisplay from './components/BalanceDisplay'
 import './App.css'
+import GameCanvas from './components/GameCanvas'
 
 function App() {
   const [balance, setBalance] = useState(10000)
@@ -26,6 +27,7 @@ function App() {
           Pay Office Expenses (-₹2,000)
         </button>
       </div>
+      <GameCanvas />
     </>
   )
 }
