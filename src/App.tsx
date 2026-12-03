@@ -1,35 +1,52 @@
-import { useState } from 'react'
-import CompanyHeader from './components/CompanyHeader'
-import BalanceDisplay from './components/BalanceDisplay'
-import './App.css'
-import GameCanvas from './components/GameCanvas'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import Phaser from 'phaser';
+import { OfficeScene } from './game/OfficeScene';
+import { initialState, type Employee, type GameState, type Project } from './game/types';
 
-function App() {
-  const [balance, setBalance] = useState(10000)
-  return (
-    <>
-      <CompanyHeader companyName="PixelWorks" />
-      <h2>Company Dashboard</h2>
-      <BalanceDisplay balance={balance} />
-      <p>
-        {balance < 3000 ? 'Low Funds!' : 'Financially Healthy'}
-      </p>
-      <div className="financial-actions">
-        <button onClick={() => setBalance(balance + 5000)}>Receive Client Payment (+₹5,000)</button>
-        <button onClick={() => {
-          if (balance >= 2000) {
-              setBalance(balance - 2000);
-            } else {
-              alert ('Insufficient funds!');
-            }
-          }}
-        >
-          Pay Office Expenses (-₹2,000)
-        </button>
-      </div>
-      <GameCanvas />
-    </>
-  )
+const SAVE_KEY='startup-tycoon-save-v1';
+const money=(n:number)=>new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR',maximumFractionDigits:0}).format(n);
+const hires: Omit<Employee,'id'>[]=[
+ {name:'Aarav Mehta',role:'Frontend Developer',skill:3,salary:900},
+ {name:'Mira Das',role:'Backend Developer',skill:4,salary:1200},
+ {name:'Kabir Rao',role:'UI/UX Designer',skill:3,salary:800},
+ {name:'Ananya Roy',role:'Marketing Associate',skill:2,salary:650}
+];
+export default function App(){
+ const [state,setState]=useState<GameState>(()=>{try{const saved=localStorage.getItem(SAVE_KEY);return saved?{...initialState,...JSON.parse(saved)}:initialState;}catch{return initialState;}});
+ const [panel,setPanel]=useState<'computer'|'board'|null>(null); const [toast,setToast]=useState(''); const gameRef=useRef<Phaser.Game|null>(null); const sceneRef=useRef<OfficeScene|null>(null);
+ const notify=useCallback((message:string)=>{setToast(message);window.setTimeout(()=>setToast(''),2800);},[]);
+ useEffect(()=>{localStorage.setItem(SAVE_KEY,JSON.stringify(state));},[state]);
+ useEffect(()=>{
+  const scene=new OfficeScene(); sceneRef.current=scene;
+  gameRef.current=new Phaser.Game({type:Phaser.AUTO,parent:'office-game',width:960,height:570,backgroundColor:'#17202c',physics:{default:'arcade',arcade:{debug:false}},scene,scale:{mode:Phaser.Scale.FIT,autoCenter:Phaser.Scale.CENTER_BOTH}});
+  scene.setInteractionHandler(target=>setPanel(target));
+  return()=>{gameRef.current?.destroy(true);gameRef.current=null;sceneRef.current=null;};
+ },[]);
+ const active=useMemo(()=>state.projects.filter(p=>p.status==='active'),[state.projects]);
+ const completed=useMemo(()=>state.projects.filter(p=>p.status==='completed').length,[state.projects]);
+ const addLog=(text:string,s:GameState)=>({...s,log:[`Day ${s.day}: ${text}`,...s.log].slice(0,8)});
+ const accept=(id:number)=>setState(s=>{const project=s.projects.find(p=>p.id===id);if(!project||project.status!=='available')return s;notify(`Contract accepted: ${project.title}`);return addLog(`Accepted ${project.title}.`,{...s,projects:s.projects.map(p=>p.id===id?{...p,status:'active'}:p)});});
+ const deliver=(id:number)=>setState(s=>{const p=s.projects.find(x=>x.id===id);if(!p||p.status!=='active')return s;notify(`${money(p.reward)} received!`);return addLog(`Delivered ${p.title}; earned ${money(p.reward)}.`,{...s,cash:s.cash+p.reward,reputation:Math.min(100,s.reputation+Math.ceil(p.reward/1500)),projects:s.projects.map(x=>x.id===id?{...x,status:'completed'}:x)});});
+ const hire=(index:number)=>setState(s=>{const h=hires[index];if(s.cash<h.salary*2){notify('Not enough cash for the hiring cost.');return s;}notify(`${h.name} joined your team.`);return addLog(`Hired ${h.name} (${h.role}).`,{...s,cash:s.cash-h.salary*2,employees:[...s.employees,{...h,id:Date.now()}]});});
+ const advance=()=>setState(s=>{const salary=s.employees.reduce((sum,e)=>sum+e.salary,0);const rent=500;const cost=salary+rent;const event=Math.random();let bonus=0,rep=s.reputation,story=`Paid ${money(cost)} in daily running costs.`;if(event<.18){bonus=1200;story='A happy client sent a referral bonus of ₹1,200!';}else if(event<.3){cost+=700;story='Unexpected equipment repair cost ₹700.';}const next={...s,day:s.day+1,cash:s.cash-cost+bonus,reputation:Math.max(0,Math.min(100,rep+(event<.18?2:0))),projects:s.projects.map(p=>p.status==='active'?{...p,days:Math.max(0,p.days-1)}:p)};notify(story);return addLog(story,next);});
+ const upgrade=()=>setState(s=>{const price=5000+s.upgrades*3500;if(s.cash<price){notify('Your company cannot afford this upgrade yet.');return s;}notify('Office upgraded! Productivity and reputation improved.');return addLog('Invested in an office upgrade.',{...s,cash:s.cash-price,upgrades:s.upgrades+1,reputation:Math.min(100,s.reputation+5),level:s.level+1});});
+ const reset=()=>{if(confirm('Start a new company? Your saved game will be replaced.')){localStorage.removeItem(SAVE_KEY);setState(initialState);setPanel(null);notify('New company started.');}};
+ return <div className="app-shell"><header className="topbar"><div className="brand"><div className="brand-icon">ST</div><div><strong>STARTUP TYCOON</strong><span>Founder mode · Day {state.day}</span></div></div><div className="top-actions"><span className="save-status">● Auto-saved</span><button className="btn btn-quiet" onClick={reset}>New game</button></div></header>
+ <main><section className="hero"><div><p className="eyebrow">YOUR COMPANY, YOUR CALL</p><h1>Build something<br/><span>worth building.</span></h1><p className="hero-copy">Start small. Win clients. Grow your team. Turn your tiny office into a tech empire.</p></div><div className="hero-level"><span>COMPANY LEVEL</span><strong>{state.level.toString().padStart(2,'0')}</strong><small>{state.upgrades} office upgrades</small></div></section>
+ <section className="stats-grid"><Stat label="Available cash" value={money(state.cash)} accent="green"/><Stat label="Reputation" value={`${state.reputation}/100`} accent="purple"/><Stat label="Team members" value={`${state.employees.length+1}`} accent="blue"/><Stat label="Projects delivered" value={`${completed}`} accent="orange"/></section>
+ <section className="main-grid"><div className="office-card card"><div className="section-heading"><div><p className="eyebrow">YOUR WORKSPACE</p><h2>Startup office</h2></div><span className="live-pill">● LIVE</span></div><div id="office-game" className="game-canvas"/><div className="game-help"><span><kbd>W A S D</kbd> Move</span><span><kbd>E</kbd> Interact</span><button className="text-button" onClick={()=>setPanel('computer')}>Open computer ↗</button></div></div>
+ <aside className="side-column"><div className="card quick-card"><p className="eyebrow">FOUNDER DESK</p><h2>Make today count.</h2><p className="muted">Every day costs money. Keep projects moving and your team paid.</p><button className="btn btn-primary full" onClick={advance}>Advance day <span>→</span></button><div className="expense-row"><span>Daily office rent</span><strong>₹500</strong></div><div className="expense-row"><span>Team salaries</span><strong>{money(state.employees.reduce((n,e)=>n+e.salary,0))}</strong></div></div><div className="card team-card"><div className="section-heading"><h2>Your team</h2><button className="text-button" onClick={()=>setPanel('computer')}>Manage ↗</button></div>{state.employees.length===0?<div className="empty-team"><div className="avatar">＋</div><p>It's just you for now.</p><small>Hire your first teammate from the computer.</small></div>:state.employees.slice(0,3).map(e=><div className="employee-row" key={e.id}><div className="avatar">{e.name.split(' ').map(n=>n[0]).join('')}</div><div><strong>{e.name}</strong><small>{e.role}</small></div><span className="skill">Lv. {e.skill}</span></div>)}</div></aside></section>
+ <section className="lower-grid"><div className="card project-card"><div className="section-heading"><div><p className="eyebrow">THE PIPELINE</p><h2>Active contracts</h2></div><button className="text-button" onClick={()=>setPanel('board')}>View board ↗</button></div>{active.length===0?<div className="empty-state"><span>✦</span><strong>No active contracts</strong><p>Visit the project board and accept a client job to get started.</p><button className="btn btn-secondary" onClick={()=>setPanel('board')}>Browse contracts</button></div>:active.map(p=><ProjectRow key={p.id} project={p} onDeliver={deliver}/> )}</div>
+ <div className="card growth-card"><p className="eyebrow">INVEST IN YOURSELF</p><h2>Make the office<br/>work for you.</h2><p className="muted">Upgrade your workspace to improve your company level and reputation.</p><div className="upgrade-art">⌂<span>✦</span><span>↗</span></div><button className="btn btn-secondary full" onClick={upgrade}>Upgrade office · {money(5000+state.upgrades*3500)}</button><small className="muted">Upgrade {state.upgrades+1} of your journey</small></div></section>
+ <section className="card activity-card"><div className="section-heading"><div><p className="eyebrow">COMPANY JOURNAL</p><h2>Recent activity</h2></div><span className="muted">Latest first</span></div><div className="activity-list">{state.log.slice(0,5).map((item,i)=><div className="activity-item" key={`${item}-${i}`}><span className="activity-dot"/><p>{item}</p></div>)}</div></section>
+ <footer><span>STARTUP TYCOON <i>·</i> A founder's journey</span><span>Made to build, not just play.</span></footer></main>
+ {toast&&<div className="toast">✦ {toast}</div>}{panel&&<Modal panel={panel} close={()=>setPanel(null)} state={state} accept={accept} hire={hire}/>}
+ </div>;
 }
-
-export default App
+function Stat({label,value,accent}:{label:string;value:string;accent:string}){return <div className={`stat-card ${accent}`}><span>{label}</span><strong>{value}</strong><i/></div>}
+function ProjectRow({project,onDeliver}:{project:Project;onDeliver:(id:number)=>void}){return <div className="contract-row"><div className="contract-icon">▤</div><div className="contract-info"><strong>{project.title}</strong><small>{project.client} · {project.days} days remaining</small></div><strong className="contract-money">{money(project.reward)}</strong><button className="btn btn-small" onClick={()=>onDeliver(project.id)}>Deliver</button></div>}
+function Modal({panel,close,state,accept,hire}:{panel:'computer'|'board';close:()=>void;state:GameState;accept:(id:number)=>void;hire:(i:number)=>void}){const [tab,setTab]=useState<'projects'|'team'|'company'>(panel==='board'?'projects':'company');return <div className="modal-backdrop" onClick={close}><div className="modal" onClick={e=>e.stopPropagation()}><div className="modal-head"><div><p className="eyebrow">{panel==='board'?'CLIENT MARKETPLACE':'COMPANY COMPUTER'}</p><h2>{panel==='board'?'Available contracts':'Founder dashboard'}</h2></div><button className="close-button" onClick={close}>×</button></div><div className="tabs"><button className={tab==='projects'?'selected':''} onClick={()=>setTab('projects')}>Projects</button><button className={tab==='team'?'selected':''} onClick={()=>setTab('team')}>Hire team</button><button className={tab==='company'?'selected':''} onClick={()=>setTab('company')}>Company</button></div>
+ {tab==='projects'&&<div className="modal-list">{state.projects.filter(p=>p.status==='available').map(p=><div className="market-item" key={p.id}><div><span className={`difficulty ${p.difficulty.toLowerCase()}`}>{p.difficulty}</span><h3>{p.title}</h3><p>{p.description}</p><small>{p.client} · {p.days} days</small></div><div className="market-action"><strong>{money(p.reward)}</strong><button className="btn btn-primary" onClick={()=>accept(p.id)}>Accept</button></div></div>)}{state.projects.every(p=>p.status!=='available')&&<p className="muted">All current contracts have been accepted or completed. More client work is coming soon!</p>}</div>}
+ {tab==='team'&&<div className="modal-list">{hires.map((e,i)=><div className="hire-item" key={e.name}><div className="avatar">{e.name.split(' ').map(n=>n[0]).join('')}</div><div className="hire-details"><strong>{e.name}</strong><small>{e.role} · Skill {e.skill}</small><span>Salary {money(e.salary)}/day · Hiring cost {money(e.salary*2)}</span></div><button className="btn btn-primary" onClick={()=>hire(i)}>Hire</button></div>)}</div>}
+ {tab==='company'&&<div className="company-summary"><div><span>Current balance</span><strong>{money(state.cash)}</strong></div><div><span>Company reputation</span><strong>{state.reputation}/100</strong></div><div><span>Active projects</span><strong>{state.projects.filter(p=>p.status==='active').length}</strong></div><div><span>Office upgrades</span><strong>{state.upgrades}</strong></div><p className="muted">Your progress saves automatically in this browser. This version is a local single-player game.</p></div>}
+ <div className="modal-foot"><span className="muted">Progress is automatically saved.</span><button className="btn btn-quiet" onClick={close}>Back to office</button></div></div></div>}
